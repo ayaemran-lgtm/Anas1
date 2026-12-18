@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>صوتيّات</title>
+<link href="https://fonts.googleapis.com/css2?family=Alexandria:wght@300;500;700&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#fff;--card:#f5f5f7;--text:#000;--muted:#666a73;--line:#e3e3e8;--gold:#8a6a1f}
+[data-theme=dark]{--bg:#000;--card:#111114;--text:#fff;--muted:#9a9da6;--line:#26262c;--gold:#d9b864}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font:300 16px/1.7 Alexandria,system-ui,sans-serif}
+main,header div{max-width:760px;margin:auto;padding:0 18px}
+header{position:sticky;top:0;background:var(--bg);border-bottom:1px solid var(--line);padding:14px 0;z-index:1}
+header div{display:flex;gap:10px;align-items:center}
+h1{font-size:26px;margin:28px 0 8px;font-weight:700}
+input,textarea{width:100%;font:inherit;color:var(--text);background:var(--card);border:1px solid var(--line);border-radius:14px;padding:11px 16px}
+button,.btn{font:500 14px Alexandria,sans-serif;color:var(--text);background:none;border:1px solid var(--line);border-radius:99px;padding:8px 16px;cursor:pointer;text-decoration:none;white-space:nowrap}
+.gold{background:var(--gold);border-color:var(--gold);color:var(--bg)}
+:focus-visible{outline:2px solid var(--gold);outline-offset:2px}
+article{padding:22px 0;border-bottom:1px solid var(--line)}
+h2{font-size:18px;font-weight:500;margin:0}
+p{margin:4px 0;white-space:pre-wrap}
+small{color:var(--muted)}
+audio{width:100%;margin:10px 0}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+#panel{background:var(--card);border-radius:22px;padding:18px;margin-top:16px;display:grid;gap:10px}
+#panel input,#panel textarea{background:var(--bg)}
+[hidden]{display:none!important}
+progress{width:100%;accent-color:var(--gold)}
+footer{text-align:center;padding:30px}
+</style>
+</head>
+<body>
+<header><div>
+  <input id="q" type="search" placeholder="ابحث عن تسجيل" aria-label="بحث">
+  <button id="theme" aria-label="تبديل المظهر">◐</button>
+</div></header>
+<main>
+  <h1>صوتيّات</h1>
+  <section id="panel" hidden>
+    <input id="file" type="file" accept="audio/*">
+    <input id="title" placeholder="اسم التسجيل" maxlength="120">
+    <textarea id="desc" placeholder="شرح بسيط (اختياري)" maxlength="1000"></textarea>
+    <progress id="bar" max="100" value="0" hidden></progress>
+    <button id="up" class="gold">ارفع التسجيل</button>
+    <small id="msg" role="status"></small>
+  </section>
+  <div id="list"></div>
+  <footer><button id="login">دخول صاحبة الموقع</button></footer>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let items = [], pass = '';
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js');
+
+const setTheme = t => { document.documentElement.dataset.theme = t; localStorage.theme = t; };
+setTheme(localStorage.theme || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'));
+$('theme').onclick = () => setTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+
+const norm = s => (s || '').toLowerCase().replace(/[\u064B-\u065F\u0640]/g, '').replace(/[أإآ]/g, 'ا').replace(/ة/g, 'ه').replace(/ى/g, 'ي');
+const el = (tag, text, cls) => { const e = document.createElement(tag); if (text) e.textContent = text; if (cls) e.className = cls; return e; };
+
+async function api(path, opt = {}) {
+  const r = await fetch(path, { ...opt, headers: { 'x-pass': encodeURIComponent(pass) } });
+  if (!r.ok) throw new Error(r.status);
+  return r.json();
+}
+
+async function render() {
+  const q = norm($('q').value);
+  const shown = items.filter(i => norm(i.title + ' ' + i.desc).includes(q));
+  const saved = await caches.open('audio-v1');
+  const cards = await Promise.all(shown.map(async i => {
+    const src = '/audio/' + i.id;
+    const a = el('article'), player = el('audio'), row = el('div', '', 'row');
+    player.controls = true; player.preload = 'none'; player.src = src;
+    const dl = el('a', 'تحميل على الجهاز', 'btn gold'); dl.href = src + '?dl=1';
+    const has = await saved.match(src);
+    const off = el('button', has ? 'محفوظ بدون نت ✓' : 'احفظ للاستماع بدون نت');
+    off.onclick = async () => {
+      if (has) await saved.delete(src);
+      else {
+        off.disabled = true; off.textContent = 'جاري الحفظ…';
+        try { await saved.add(src); navigator.storage?.persist?.(); }
+        catch { alert('ما زبط الحفظ. تأكد من النت ومساحة الجهاز.'); }
+      }
+      render();
+    };
+    row.append(dl, off);
+    if (pass) {
+      const del = el('button', 'حذف');
+      del.onclick = async () => { if (confirm('أكيد بدك تحذف التسجيل؟')) { await api('/api/delete?id=' + i.id, { method: 'DELETE' }); load(); } };
+      row.append(del);
+    }
+    a.append(el('h2', i.title), el('small', (i.size / 1048576).toFixed(1) + ' MB'), el('p', i.desc), player, row);
+    return a;
+  }));
+  if (q !== norm($('q').value)) return;
+  $('list').replaceChildren(...(cards.length ? cards : [el('p', q ? 'ما في تسجيل بهذا الاسم، جرّب كلمة تانية.' : 'لسا ما في تسجيلات.')]));
+}
+
+async function load() {
+  try { items = await (await fetch('/api/list')).json(); } catch {}
+  render();
+}
+$('q').oninput = render;
+
+$('login').onclick = async () => {
+  pass = prompt('كلمة السر') || '';
+  try { await api('/api/check'); $('panel').hidden = false; $('login').hidden = true; }
+  catch { pass = ''; alert('كلمة السر غلط أو ما في نت'); }
+  render();
+};
+
+$('up').onclick = async () => {
+  const f = $('file').files[0];
+  if (!f) return $('msg').textContent = 'اختار ملف صوت أول.';
+  const SIZE = 20 * 1024 * 1024, total = Math.ceil(f.size / SIZE), type = f.type || 'audio/mpeg';
+  const ext = (f.name.match(/\.\w+$/) || ['.mp3'])[0];
+  $('up').disabled = true; $('bar').hidden = false; $('bar').value = 0;
+  try {
+    const s = await api('/api/start', { method: 'POST', body: JSON.stringify({ type }) });
+    const qs = '?id=' + s.id + '&uploadId=' + encodeURIComponent(s.uploadId);
+    const parts = [];
+    for (let n = 1; n <= total; n++) {
+      for (let attempt = 1; ; attempt++) {
+        try { parts.push(await api('/api/part' + qs + '&n=' + n, { method: 'PUT', body: f.slice((n - 1) * SIZE, n * SIZE) })); break; }
+        catch (e) { if (attempt === 3) throw e; }
+      }
+      $('bar').value = n / total * 100;
+      $('msg').textContent = 'جاري الرفع ' + Math.round(n / total * 100) + '%';
+    }
+    const meta = { title: $('title').value.trim() || f.name.replace(ext, ''), desc: $('desc').value.trim(), type, ext };
+    await api('/api/finish' + qs, { method: 'POST', body: JSON.stringify({ parts, meta }) });
+    $('msg').textContent = 'انرفع التسجيل ✓';
+    $('file').value = $('title').value = $('desc').value = '';
+    load();
+  } catch { $('msg').textContent = 'وقف الرفع. تأكدي من النت وجربي مرة تانية.'; }
+  $('up').disabled = false; $('bar').hidden = true;
+};
+load();
+</script>
+</body>
+</html>
